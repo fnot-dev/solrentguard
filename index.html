@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SolRentGuard — Solana Rent Recovery & Empty ATA Inspector</title>
+<style>
+  :root {
+    --bg: #07090f; --panel: #0f1422; --border: rgba(148,163,184,0.16);
+    --text: #f1f5f9; --muted: #94a3b8; --accent: #14f195; --purple: #9945ff;
+    --warn: #f59e0b; --danger: #f43f5e;
+  }
+  * { box-sizing: border-box; font-family: 'Inter', 'Segoe UI', system-ui, sans-serif; }
+  body { margin: 0; background: radial-gradient(circle at 15% 10%, rgba(153,69,255,0.16), transparent 40%), radial-gradient(circle at 85% 15%, rgba(20,241,149,0.12), transparent 38%), var(--bg); color: var(--text); min-height: 100vh; }
+  .wrap { max-width: 1060px; margin: 0 auto; padding: 32px 20px 64px; }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo { width: 40px; height: 40px; border-radius: 12px; background: linear-gradient(135deg, var(--purple), var(--accent)); display: grid; place-items: center; font-weight: 800; color: #041014; font-size: 18px; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .badge { padding: 6px 12px; border-radius: 999px; font-size: 12px; border: 1px solid rgba(20,241,149,0.35); background: rgba(20,241,149,0.08); color: var(--accent); font-weight: 600; }
+  .card { background: rgba(15,20,34,0.85); backdrop-filter: blur(16px); border: 1px solid var(--border); border-radius: 16px; padding: 20px; margin-bottom: 18px; }
+  .search-row { display: flex; gap: 10px; flex-wrap: wrap; }
+  input, select { background: #090d18; border: 1px solid var(--border); color: var(--text); border-radius: 10px; padding: 12px 14px; font-size: 14px; outline: none; }
+  input { flex: 1; min-width: 260px; font-family: 'JetBrains Mono', Consolas, monospace; }
+  input:focus { border-color: var(--accent); }
+  button { background: linear-gradient(135deg, var(--purple), var(--accent)); color: #041014; font-weight: 700; border: none; border-radius: 10px; padding: 12px 20px; font-size: 14px; cursor: pointer; transition: transform .12s; }
+  button:hover { transform: translateY(-1px); }
+  button:disabled { opacity: 0.5; cursor: wait; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 14px; margin-bottom: 18px; }
+  .stat { background: #0a0f1c; border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+  .stat .k { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  .stat .v { font-size: 24px; font-weight: 800; margin-top: 6px; }
+  .v.green { color: var(--accent); }
+  .v.warn { color: var(--warn); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+  .mono { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 12px; }
+  .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .pill.closeable { background: rgba(20,241,149,0.12); color: var(--accent); border: 1px solid rgba(20,241,149,0.3); }
+  .pill.frozen { background: rgba(244,63,94,0.12); color: var(--danger); border: 1px solid rgba(244,63,94,0.3); }
+  .pill.active { background: rgba(148,163,184,0.12); color: var(--muted); }
+  pre { background: #060911; border: 1px solid var(--border); border-radius: 12px; padding: 14px; overflow-x: auto; font-size: 12px; color: #cbd5e1; max-height: 260px; }
+  .err { color: var(--danger); margin-top: 10px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand">
+      <div class="logo">SR</div>
+      <div>
+        <h1>SolRentGuard</h1>
+        <div class="sub">Non-Custodial Solana Rent Recovery · SPL-Token &amp; Token-2022 Empty ATA Inspector</div>
+      </div>
+    </div>
+    <div class="badge">Superteam VN Winter Challenge · 0 Private Keys</div>
+  </div>
+
+  <div class="card">
+    <div class="search-row">
+      <input id="addr" placeholder="Enter any Solana wallet address (Base58)..." value="vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg">
+      <select id="net">
+        <option value="mainnet">Mainnet-Beta</option>
+        <option value="devnet">Devnet</option>
+      </select>
+      <button id="scanBtn" onclick="runScan()">Scan Wallet</button>
+    </div>
+    <div id="errBox" class="err"></div>
+  </div>
+
+  <div id="results" style="display:none;">
+    <div class="grid">
+      <div class="stat"><div class="k">SOL Balance</div><div class="v" id="sSol">—</div></div>
+      <div class="stat"><div class="k">Closeable Empty ATAs</div><div class="v green" id="sEmpty">—</div></div>
+      <div class="stat"><div class="k">Net Reclaimable SOL</div><div class="v green" id="sReclaim">—</div></div>
+      <div class="stat"><div class="k">Batched TX Plan</div><div class="v" id="sTx">—</div></div>
+      <div class="stat"><div class="k">Wallet Health Score</div><div class="v warn" id="sHealth">—</div></div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">Token Accounts Breakdown (<span id="sCount">0</span>)</h3>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr><th>Token Account</th><th>Mint</th><th>Program</th><th>Rent (SOL)</th><th>Status</th><th>Detail</th></tr></thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">Unsigned Batch CloseAccount Instruction Plan (Max 20/TX)</h3>
+      <pre id="batchJson"></pre>
+    </div>
+  </div>
+</div>
+
+<script>
+const short = s => s && s.length > 14 ? s.slice(0,6) + '…' + s.slice(-6) : (s || '');
+async function runScan() {
+  const btn = document.getElementById('scanBtn');
+  const err = document.getElementById('errBox');
+  err.textContent = '';
+  btn.disabled = true; btn.textContent = 'Scanning RPC...';
+  try {
+    const addr = document.getElementById('addr').value.trim();
+    const net = document.getElementById('net').value;
+    const r = await fetch(`/api/scan?address=${encodeURIComponent(addr)}&network=${encodeURIComponent(net)}`);
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || 'Scan failed');
+    const d = j.data, s = d.summary;
+    document.getElementById('results').style.display = 'block';
+    document.getElementById('sSol').textContent = s.sol_balance + ' SOL';
+    document.getElementById('sEmpty').textContent = `${s.closeable_empty_count} / ${s.total_token_accounts}`;
+    document.getElementById('sReclaim').textContent = `+${s.net_reclaimable_sol} SOL`;
+    document.getElementById('sTx').textContent = `${s.estimated_tx_count} TX(s)`;
+    document.getElementById('sHealth').textContent = `${s.health_score}/100`;
+    document.getElementById('sCount').textContent = s.total_token_accounts;
+
+    const tb = document.getElementById('tbody');
+    tb.innerHTML = '';
+    for (const a of d.accounts.slice(0, 60)) {
+      const cls = a.closeable ? 'closeable' : (a.category === 'frozen_empty' ? 'frozen' : 'active');
+      const lbl = a.closeable ? 'CLOSEABLE' : (a.category === 'frozen_empty' ? 'LOCKED' : 'ACTIVE');
+      tb.innerHTML += `<tr>
+        <td class="mono">${short(a.pubkey)}</td>
+        <td class="mono">${short(a.mint)}</td>
+        <td>${a.program}</td>
+        <td class="mono">${a.rent_sol.toFixed(6)}</td>
+        <td><span class="pill ${cls}">${lbl}</span></td>
+        <td style="color:#94a3b8">${a.reason}</td>
+      </tr>`;
+    }
+    document.getElementById('batchJson').textContent = JSON.stringify(d.batches.slice(0, 3), null, 2);
+  } catch (e) {
+    err.textContent = 'Error: ' + e.message;
+  } finally {
+    btn.disabled = false; btn.textContent = 'Scan Wallet';
+  }
+}
+</script>
+</body>
+</html>
