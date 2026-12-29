@@ -1,11 +1,24 @@
 #!/usr/bin/env python3
-"""Unit tests for SolRentGuard classification, Token-2022 edge cases, and CloseAccount batching."""
+"""Unit tests for SolRentGuard v0.2 classification, Token-2022 edge cases, Base58, and wire TX serialization."""
+import base64
 import unittest
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import solrentguard as srg
+
+
+def _pubkey_from_int(n: int) -> str:
+    """Deterministic 32-byte Base58 public key generator for wire-serialization tests."""
+    raw = n.to_bytes(32, "big")
+    val = int.from_bytes(raw, "big")
+    chars = []
+    while val > 0:
+        val, rem = divmod(val, 58)
+        chars.append(srg.BASE58_CHARS[rem])
+    leading = len(raw) - len(raw.lstrip(b"\x00"))
+    return ("1" * leading) + "".join(reversed(chars))
 
 
 class TestSolRentGuard(unittest.TestCase):
@@ -67,6 +80,45 @@ class TestSolRentGuard(unittest.TestCase):
         self.assertEqual(len(batches), 3)
         self.assertEqual([b["instruction_count"] for b in batches], [20, 20, 5])
         self.assertGreater(batches[0]["net_gain_sol"], 0.04)
+
+    def test_compact_u16_encoding(self):
+        self.assertEqual(srg.encode_compact_u16(0), b"\x00")
+        self.assertEqual(srg.encode_compact_u16(20), b"\x14")
+        self.assertEqual(srg.encode_compact_u16(128), b"\x80\x01")
+        self.assertEqual(srg.encode_compact_u16(16383), b"\xff\x7f")
+
+    def test_b58decode_32_known_programs(self):
+        self.assertEqual(srg.b58decode_32("11111111111111111111111111111111"), b"\x00" * 32)
+        self.assertEqual(len(srg.b58decode_32(srg.TOKEN_PROGRAM_ID)), 32)
+        self.assertEqual(len(srg.b58decode_32(srg.TOKEN_2022_PROGRAM_ID)), 32)
+
+    def test_unsigned_wire_tx_20_mixed_programs_fits_under_1232_mtu(self):
+        owner = _pubkey_from_int((1 << 250) + 777)
+        findings = [
+            srg.classify_token_account(
+                pubkey=_pubkey_from_int((1 << 250) + 1000 + i),
+                lamports=2_039_280,
+                parsed_info={"mint": "Mint", "state": "initialized", "tokenAmount": {"amount": "0", "decimals": 6}},
+                program_label="SPL-Token" if i % 2 == 0 else "Token-2022",
+                program_id=srg.TOKEN_PROGRAM_ID if i % 2 == 0 else srg.TOKEN_2022_PROGRAM_ID,
+            )
+            for i in range(20)
+        ]
+        batches = srg.build_close_batches(owner, findings)
+        self.assertEqual(len(batches), 1)
+        b0 = batches[0]
+        self.assertTrue(b0["unsigned_tx_base64"])
+        self.assertLessEqual(b0["wire_size_bytes"], srg.SOLANA_MAX_TX_BYTES)
+        raw = base64.b64decode(b0["unsigned_tx_base64"])
+        self.assertEqual(len(raw), b0["wire_size_bytes"])
+        # 1 empty 64-byte signature slot + header [1, 0, 2] (both SPL-Token & Token-2022 readonly programs)
+        self.assertEqual(raw[0], 1)
+        self.assertEqual(raw[1:65], b"\x00" * 64)
+        self.assertEqual(list(raw[65:68]), [1, 0, 2])
+
+    def test_health_score_bounds(self):
+        self.assertEqual(srg._compute_health_score(0, 0, 0), 100)
+        self.assertLess(srg._compute_health_score(10, 8, 1), 40)
 
 
 if __name__ == "__main__":
